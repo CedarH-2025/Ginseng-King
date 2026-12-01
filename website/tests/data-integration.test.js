@@ -6,6 +6,8 @@ import { recomputeSensitivity } from '../src/analysis.js';
 import { parseCsv } from '../src/data.js';
 
 const cleanedDirectory = new URL('../../data/NOAA/cleaned/', import.meta.url);
+const comparisonDirectory = new URL('../../data/NOAA&Daymet/', import.meta.url);
+const repoRoot = new URL('../../', import.meta.url);
 
 function numberOrNull(value) {
   return value === '' ? null : Number(value);
@@ -68,5 +70,34 @@ test('canonical files load and default sensitivity reproduces every baseline dai
         `season mismatch on ${actual.date}`,
       );
     }
+  }
+});
+
+test('NOAA–Daymet comparison files and poster assets satisfy structural checks', async () => {
+  const [tempText, wetSummaryText, seasonalWetText, posterPdf, posterPptx] = await Promise.all([
+    readFile(new URL('temperature_agreement.csv', comparisonDirectory), 'utf8'),
+    readFile(new URL('wet_day_agreement.csv', comparisonDirectory), 'utf8'),
+    readFile(new URL('seasonal_wet_days.csv', comparisonDirectory), 'utf8'),
+    readFile(new URL('Ginseng_King_Poster.pdf', repoRoot)),
+    readFile(new URL('Ginseng_King_Poster.pptx', repoRoot)),
+  ]);
+
+  const tempRows = parseCsv(tempText);
+  const wetSummaryRows = parseCsv(wetSummaryText);
+  const seasonalWetRows = parseCsv(seasonalWetText);
+
+  assert.equal(tempRows.length, 10);
+  assert.equal(wetSummaryRows.length, 5);
+  assert.equal(seasonalWetRows.length, 110);
+  assert.ok(posterPdf.byteLength > 0);
+  assert.ok(posterPptx.byteLength > 0);
+
+  for (const summaryRow of wetSummaryRows) {
+    const stationSeasons = seasonalWetRows.filter((row) => row.station_id === summaryRow.station_id);
+    assert.equal(stationSeasons.length, 22);
+    const meanDiff =
+      stationSeasons.reduce((sum, row) => sum + Number(row.wet_day_difference_daymet_minus_noaa), 0) /
+      stationSeasons.length;
+    assert.equal(Number(meanDiff.toFixed(2)), Number(summaryRow.mean_wet_day_difference_daymet_minus_noaa));
   }
 });

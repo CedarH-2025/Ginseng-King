@@ -140,6 +140,44 @@ function typeCountyYearMeanRow(row) {
   );
 }
 
+function typeTemperatureAgreementRow(row) {
+  return {
+    station_id: row.station_id,
+    station_name: row.station_name,
+    variable: row.variable,
+    expected_days: numberOrNull(row.expected_days),
+    paired_days: numberOrNull(row.paired_days),
+    mean_bias_daymet_minus_noaa_c: numberOrNull(row.mean_bias_daymet_minus_noaa_c),
+    mae_c: numberOrNull(row.mae_c),
+  };
+}
+
+function typeWetDayAgreementRow(row) {
+  return {
+    station_id: row.station_id,
+    station_name: row.station_name,
+    seasons: numberOrNull(row.seasons),
+    mean_paired_days_per_season: numberOrNull(row.mean_paired_days_per_season),
+    mean_noaa_wet_days_per_season: numberOrNull(row.mean_noaa_wet_days_per_season),
+    mean_daymet_wet_days_per_season: numberOrNull(row.mean_daymet_wet_days_per_season),
+    mean_wet_day_difference_daymet_minus_noaa: numberOrNull(row.mean_wet_day_difference_daymet_minus_noaa),
+    mean_absolute_seasonal_difference_days: numberOrNull(row.mean_absolute_seasonal_difference_days),
+  };
+}
+
+function typeSeasonalWetDayRow(row) {
+  return {
+    station_id: row.station_id,
+    station_name: row.station_name,
+    year: numberOrNull(row.year),
+    expected_days: numberOrNull(row.expected_days),
+    paired_days: numberOrNull(row.paired_days),
+    noaa_wet_days: numberOrNull(row.noaa_wet_days),
+    daymet_wet_days: numberOrNull(row.daymet_wet_days),
+    wet_day_difference_daymet_minus_noaa: numberOrNull(row.wet_day_difference_daymet_minus_noaa),
+  };
+}
+
 async function fetchRequired(path, label) {
   const response = await fetch(`${import.meta.env.BASE_URL}data/${path}`, { cache: 'no-store' });
   if (!response.ok) {
@@ -187,6 +225,9 @@ export async function loadDatasets() {
     daymetAuditText,
     countyLocationsText,
     referenceLocationsText,
+    temperatureAgreementText,
+    wetDayAgreementText,
+    seasonalWetDaysText,
   ] = await Promise.all([
     fetchRequired('daily_weather.csv', 'Daily weather data'),
     fetchRequired('seasonal_summary.csv', 'Seasonal summary data'),
@@ -200,6 +241,9 @@ export async function loadDatasets() {
     fetchRequired('daymet_results_audit.json', 'Daymet audit metadata'),
     fetchRequired('county_locations.csv', 'Daymet county locations'),
     fetchRequired('reference_locations.csv', 'Daymet reference locations'),
+    fetchRequired('temperature_agreement.csv', 'NOAA–Daymet temperature agreement data'),
+    fetchRequired('wet_day_agreement.csv', 'NOAA–Daymet wet-day agreement data'),
+    fetchRequired('seasonal_wet_days.csv', 'NOAA–Daymet seasonal wet-day data'),
   ]);
 
   const daily = parseCsv(dailyText).map(typeDailyRow);
@@ -214,6 +258,9 @@ export async function loadDatasets() {
   const daymetAudit = JSON.parse(daymetAuditText);
   const daymetCountyLocations = parseCsv(countyLocationsText).map(typeLocationRow);
   const daymetReferenceLocations = parseCsv(referenceLocationsText).map(typeLocationRow);
+  const temperatureAgreement = parseCsv(temperatureAgreementText).map(typeTemperatureAgreementRow);
+  const wetDayAgreement = parseCsv(wetDayAgreementText).map(typeWetDayAgreementRow);
+  const seasonalWetDays = parseCsv(seasonalWetDaysText).map(typeSeasonalWetDayRow);
   validateDatasets(daily, summary, metadata);
   if (stationRegion.type !== 'FeatureCollection' || stationRegion.features?.length !== 4) {
     throw new Error('Regional station map does not contain the expected four county boundaries.');
@@ -226,6 +273,13 @@ export async function loadDatasets() {
     daymetAudit.county?.calendar_and_summary_checks !== 'passed'
   ) {
     throw new Error('Daymet county data did not pass the expected structural checks.');
+  }
+  if (
+    temperatureAgreement.length !== 10 ||
+    wetDayAgreement.length !== 5 ||
+    seasonalWetDays.length !== 110
+  ) {
+    throw new Error('NOAA–Daymet comparison data did not pass the expected structural checks.');
   }
 
   const stations = [];
@@ -255,6 +309,11 @@ export async function loadDatasets() {
       audit: daymetAudit,
       countyLocations: daymetCountyLocations,
       referenceLocations: daymetReferenceLocations,
+    },
+    comparison: {
+      temperatureAgreement,
+      wetDayAgreement,
+      seasonalWetDays,
     },
     stations,
     dailyByStation: Map.groupBy

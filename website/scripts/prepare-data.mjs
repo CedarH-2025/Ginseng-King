@@ -11,6 +11,7 @@ const repositoryDirectory = resolve(websiteDirectory, '..');
 const sourceDirectory = join(repositoryDirectory, 'data', 'NOAA', 'cleaned');
 const daymetDirectory = join(repositoryDirectory, 'data', 'Daymet');
 const daymetCleanedDirectory = join(daymetDirectory, 'cleaned');
+const comparisonDirectory = join(repositoryDirectory, 'data', 'NOAA&Daymet');
 const outputDirectory = join(websiteDirectory, 'public', 'data');
 const require = createRequire(import.meta.url);
 const REGION_COUNTIES = new Set(['55069', '55073', '55097', '55141']);
@@ -29,6 +30,17 @@ const daymetFiles = [
   { name: 'daymet_results_audit.json', sourceDirectory: daymetCleanedDirectory },
   { name: 'county_locations.csv', expectedRows: 5, sourceDirectory: daymetDirectory },
   { name: 'reference_locations.csv', expectedRows: 5, sourceDirectory: daymetDirectory },
+];
+
+const comparisonFiles = [
+  { name: 'temperature_agreement.csv', expectedRows: 10 },
+  { name: 'wet_day_agreement.csv', expectedRows: 5 },
+  { name: 'seasonal_wet_days.csv', expectedRows: 110 },
+];
+
+const posterFiles = [
+  { name: 'Ginseng_King_Poster.pdf' },
+  { name: 'Ginseng_King_Poster.pptx' },
 ];
 
 function sha256(buffer) {
@@ -101,6 +113,44 @@ for (const file of daymetFiles) {
   });
 }
 
+const comparisonOutputs = [];
+for (const file of comparisonFiles) {
+  const sourcePath = join(comparisonDirectory, file.name);
+  const outputPath = join(outputDirectory, file.name);
+  const contents = await readFile(sourcePath);
+  const rows = countCsvRows(contents);
+
+  if (file.expectedRows !== undefined && rows !== file.expectedRows) {
+    throw new Error(
+      `${file.name} has ${rows.toLocaleString()} rows; expected ${file.expectedRows.toLocaleString()}.`,
+    );
+  }
+
+  await copyFile(sourcePath, outputPath);
+  comparisonOutputs.push({
+    name: file.name,
+    source: relative(websiteDirectory, sourcePath),
+    bytes: contents.byteLength,
+    sha256: sha256(contents),
+    rows,
+  });
+}
+
+const posterOutputs = [];
+for (const file of posterFiles) {
+  const sourcePath = join(repositoryDirectory, file.name);
+  const outputPath = join(outputDirectory, file.name);
+  const contents = await readFile(sourcePath);
+
+  await copyFile(sourcePath, outputPath);
+  posterOutputs.push({
+    name: file.name,
+    source: relative(websiteDirectory, sourcePath),
+    bytes: contents.byteLength,
+    sha256: sha256(contents),
+  });
+}
+
 const metadata = JSON.parse(await readFile(join(sourceDirectory, 'processing_metadata.json'), 'utf8'));
 if (metadata.rows !== 40_180 || Object.keys(metadata.stations ?? {}).length !== 5) {
   throw new Error('processing_metadata.json does not describe the expected five-station dataset.');
@@ -133,6 +183,14 @@ const websiteManifest = {
     source_directory: relative(websiteDirectory, daymetCleanedDirectory),
     preparation_note: '../progress-note/Daymet_Progress.md',
     files: daymetOutputs,
+  },
+  comparison: {
+    source_directory: relative(websiteDirectory, comparisonDirectory),
+    preparation_note: '../progress-note/NOAA_Daymet_Comparison.md',
+    files: comparisonOutputs,
+  },
+  poster: {
+    files: posterOutputs,
   },
   map_boundary: {
     name: 'station_region.geojson',
