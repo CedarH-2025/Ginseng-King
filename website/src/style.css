@@ -855,6 +855,9 @@ input[type="number"]:focus {
 }
 
 .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 36px;
   padding: 8px 13px;
   border: 1px solid var(--forest);
@@ -865,6 +868,7 @@ input[type="number"]:focus {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.035em;
+  text-decoration: none;
 }
 
 .button:hover {
@@ -1642,6 +1646,206 @@ input[type="number"]:focus {
   margin-top: 14px;
 }
 
+.results-section {
+  margin-top: 48px;
+}
+
+.section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.shift-callout {
+  margin-top: 18px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--gold);
+  border-radius: 12px;
+  background: linear-gradient(115deg, #fbfaf4, #f5f8f4);
+  box-shadow: 0 5px 18px rgba(25, 58, 49, 0.035);
+}
+
+.shift-callout-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 18px;
+}
+
+.shift-callout h3 {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.shift-pill {
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  border: 1px solid #d9c48d;
+  border-radius: 999px;
+  background: #fff9ea;
+  color: #7c622b;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.shift-callout-copy {
+  max-width: 920px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.shift-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.shift-item {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+}
+
+.shift-item > span {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.shift-values {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 0 3px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 22px;
+}
+
+.shift-before {
+  color: #b84c45;
+  font-weight: 500;
+}
+
+.shift-arrow {
+  color: var(--muted-light);
+  font-family: inherit;
+  font-size: 16px;
+}
+
+.shift-after {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.shift-item small {
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.results-controls {
+  margin-top: 20px;
+  margin-bottom: 18px;
+}
+
+.results-controls label {
+  min-width: 150px;
+}
+
+.results-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-left: auto;
+  align-items: center;
+}
+
+.results-controls .results-control-actions .button {
+  margin-left: 0;
+}
+
+.results-table-card {
+  margin-top: 22px;
+}
+
+.diff-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #eaf3ed;
+  color: #245d4f;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.diff-badge.diff-high {
+  background: #fcebe6;
+  color: #a34139;
+}
+
+.diff-badge.diff-neutral {
+  background: #eff2f1;
+  color: #5b6d67;
+}
+
+.page-poster {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.poster-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.poster-header h1 {
+  font-size: clamp(26px, 2.3vw, 36px);
+}
+
+.poster-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.poster-stage {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--forest);
+  box-shadow: var(--shadow);
+}
+
+.poster-link {
+  display: block;
+  cursor: zoom-in;
+}
+
+.poster-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 @media (min-width: 901px) {
   .hero-heading h1,
   .page-heading h1,
@@ -1779,8 +1983,19 @@ input[type="number"]:focus {
     grid-template-columns: 1fr;
   }
 
-  .explanation-grid {
+  .explanation-grid,
+  .shift-grid {
     grid-template-columns: 1fr;
+  }
+
+  .shift-callout-head,
+  .poster-header {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .results-control-actions {
+    margin-left: 0;
   }
 }
 
@@ -1886,6 +2101,10 @@ input[type="number"]:focus {
 
   .station-map {
     height: 420px;
+  }
+
+  .poster-stage {
+    min-height: 240px;
   }
 
   .map-caption {

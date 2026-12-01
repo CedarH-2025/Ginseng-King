@@ -32,8 +32,16 @@ const ROUTES = {
   explore: { label: 'Explore data', eyebrow: 'Station × year evidence', number: '02' },
   daymet: { label: 'Daymet', eyebrow: 'County sampling points', number: '03' },
   daily: { label: 'Daily detail', eyebrow: 'Sensitivity workspace', number: '04' },
-  methods: { label: 'Quality & methods', eyebrow: 'Provenance and limits', number: '05' },
-  about: { label: 'About us', eyebrow: 'Team and responsibilities', number: '06' },
+  results: { label: 'Results', eyebrow: 'NOAA–Daymet comparison', number: '05' },
+  poster: { label: 'Poster', eyebrow: 'Project presentation poster', number: '06' },
+  methods: { label: 'Quality & methods', eyebrow: 'Provenance and limits', number: '07' },
+  about: { label: 'About us', eyebrow: 'Team and responsibilities', number: '08' },
+};
+
+const EXPLORATORY_TMAX_SHIFT_MAE = {
+  USC00475120: 0.54,
+  USC00475364: 0.52,
+  USC00478171: 0.6,
 };
 
 const STATION_ROLES = {
@@ -188,6 +196,7 @@ let state;
 let activeDailyRows = [];
 let activeExploreRows = [];
 let activeDaymetRows = [];
+let activeComparisonRows = [];
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -201,6 +210,12 @@ function escapeHtml(value) {
 function formatNumber(value, maximumFractionDigits = 1) {
   if (!Number.isFinite(value)) return '—';
   return new Intl.NumberFormat('en-US', { maximumFractionDigits }).format(value);
+}
+
+function formatSigned(value, digits = 2) {
+  if (!Number.isFinite(value)) return '—';
+  const sign = value > 0 ? '+' : value < 0 ? '−' : '';
+  return `${sign}${Math.abs(value).toFixed(digits)}`;
 }
 
 function formatDate(date) {
@@ -328,6 +343,9 @@ function stationTableRows() {
 function buildLayout() {
   const thresholds = datasets.metadata.thresholds;
   const manifest = datasets.websiteManifest;
+  const posterPdfUrl = `${import.meta.env.BASE_URL}data/Ginseng_King_Poster.pdf`;
+  const posterPptxUrl = `${import.meta.env.BASE_URL}data/Ginseng_King_Poster.pptx`;
+  const posterPngUrl = `${import.meta.env.BASE_URL}poster/Ginseng_King_Poster.png`;
 
   app.innerHTML = `
     <div class="app-shell">
@@ -654,6 +672,181 @@ function buildLayout() {
           </section>
         </section>
 
+        <section class="page" id="page-results" data-page="results" hidden>
+          <div class="page-heading">
+            <div><p class="eyebrow">NOAA–Daymet cross-check · April–October, 2004–2025</p><h1>NOAA–Daymet Comparison Results</h1></div>
+            <p>Paired station-level comparison between five central Wisconsin NOAA GHCN-Daily stations and
+              Daymet V4 R1 estimates at matching station coordinates across 23,540 station-date keys.</p>
+          </div>
+
+          <div class="metric-grid" id="results-metric-cards" aria-label="NOAA–Daymet comparison summary"></div>
+
+          <section class="content-section results-section">
+            <div class="section-heading">
+              <div><p class="eyebrow">Daily temperature agreement</p><h2>Same-date Tmax and Tmin differences</h2></div>
+              <div class="section-actions">
+                <button class="button button-secondary" type="button" data-chart-export="results-temp-mae-chart">MAE PNG</button>
+                <button class="button button-secondary" type="button" data-chart-export="results-temp-bias-chart">Bias PNG</button>
+              </div>
+            </div>
+            <div class="overview-chart-grid">
+              <article class="chart-card">
+                <div id="results-temp-mae-chart" class="chart chart-medium" role="img" aria-label="Daily temperature mean absolute error by station"></div>
+                <p id="results-temp-mae-finding" class="finding"></p>
+              </article>
+              <article class="chart-card">
+                <div id="results-temp-bias-chart" class="chart chart-medium" role="img" aria-label="Daily temperature mean bias Daymet minus NOAA by station"></div>
+                <p id="results-temp-bias-finding" class="finding"></p>
+              </article>
+            </div>
+
+            <article class="shift-callout" aria-label="Exploratory Tmax date-shift check">
+              <div class="shift-callout-head">
+                <div>
+                  <p class="eyebrow">Exploratory diagnostic · observation-day convention</p>
+                  <h3>Why same-date Tmax MAE jumps to ~3°C at three stations</h3>
+                </div>
+                <span class="shift-pill">CSVs retain same-date matching</span>
+              </div>
+              <p class="shift-callout-copy">
+                Comparing NOAA Tmax on calendar date <em>D</em> with Daymet Tmax on <em>D−1</em> reduced
+                MAE sharply at all three non-airport stations, while same-date matching stayed lowest at both
+                airport stations (Wausau ASOS and Marshfield Municipal Airport). This pattern is consistent
+                with a difference in observation-day assignment; confirming it requires checking station
+                reporting practices and history.
+              </p>
+              <div class="shift-grid" id="results-shift-grid"></div>
+            </article>
+          </section>
+
+          <section class="content-section results-section">
+            <div class="section-heading">
+              <div><p class="eyebrow">Precipitation frequency</p><h2>Seasonal wet-day agreement (PRCP ≥ 1 mm)</h2></div>
+              <p>Both counts use only dates with usable precipitation in both NOAA and Daymet (197–214 paired days per season).</p>
+            </div>
+
+            <section class="quality-controls results-controls" aria-label="Seasonal wet-day comparison filters">
+              <label>Station
+                <select id="results-station">
+                  <option value="all">All five stations</option>
+                  ${stationOptions('')}
+                </select>
+              </label>
+              <label>From year
+                <select id="results-start-year">${yearOptions(state.results.startYear)}</select>
+              </label>
+              <label>To year
+                <select id="results-end-year">${yearOptions(state.results.endYear)}</select>
+              </label>
+              <div class="results-control-actions">
+                <button id="results-reset" class="button button-secondary" type="button">Reset</button>
+                <button class="button button-secondary" type="button" data-chart-export="results-wet-summary-chart">Summary PNG</button>
+                <button class="button button-secondary" type="button" data-chart-export="results-wet-heatmap-chart">Heatmap PNG</button>
+                <button class="button button-secondary" type="button" data-chart-export="results-wet-trend-chart">Trend PNG</button>
+                <button id="export-results-csv" class="button" type="button">Seasonal CSV</button>
+              </div>
+            </section>
+
+            <div class="overview-chart-grid">
+              <article class="chart-card">
+                <div id="results-wet-summary-chart" class="chart chart-medium" role="img" aria-label="Mean seasonal wet days comparing NOAA and Daymet by station"></div>
+                <p id="results-wet-summary-finding" class="finding"></p>
+              </article>
+              <article class="chart-card">
+                <div id="results-wet-heatmap-chart" class="chart chart-medium" role="img" aria-label="Seasonal wet-day difference Daymet minus NOAA heatmap"></div>
+                <p id="results-wet-heatmap-finding" class="finding"></p>
+              </article>
+              <article class="chart-card chart-card-wide">
+                <div id="results-wet-trend-chart" class="chart chart-large" role="img" aria-label="Seasonal wet-day difference across years"></div>
+                <p id="results-wet-trend-finding" class="finding"></p>
+              </article>
+            </div>
+          </section>
+
+          <section class="table-card results-table-card">
+            <div class="card-heading">
+              <div><p class="eyebrow">Station-level summary</p><h2>Temperature & wet-day agreement</h2></div>
+              <p>Same-date daily temperature metrics (4,684–4,707 paired days) and 22-season mean wet-day counts.</p>
+            </div>
+            <div class="table-shell"><table>
+              <thead>
+                <tr>
+                  <th>NOAA station</th>
+                  <th>Tmax bias / MAE (°C)</th>
+                  <th>Tmin bias / MAE (°C)</th>
+                  <th>NOAA wet days</th>
+                  <th>Daymet wet days</th>
+                  <th>Mean extra Daymet wet days</th>
+                  <th>Mean abs. diff (days)</th>
+                </tr>
+              </thead>
+              <tbody id="results-station-summary-body"></tbody>
+            </table></div>
+          </section>
+
+          <section class="table-card results-table-card">
+            <div class="card-heading">
+              <div><p class="eyebrow">Station × season records</p><h2>Seasonal wet-day breakdown</h2></div>
+              <p id="results-seasonal-note"></p>
+            </div>
+            <div class="table-shell table-scroll"><table>
+              <thead>
+                <tr>
+                  <th>Station</th>
+                  <th>Year</th>
+                  <th>Paired / expected days</th>
+                  <th>NOAA wet days</th>
+                  <th>Daymet wet days</th>
+                  <th>Difference (Daymet − NOAA)</th>
+                </tr>
+              </thead>
+              <tbody id="results-seasonal-body"></tbody>
+            </table></div>
+          </section>
+
+          <section class="limitations">
+            <div><p class="eyebrow">Comparison boundaries</p><h2>Interpretation Limits</h2></div>
+            <ul>
+              <li>Seasonal wet-day counts quantify frequency on dates shared by both datasets; they leave daily event timing and precipitation amount agreement unanswered.</li>
+              <li>Daymet estimates apply to gridded cells, while NOAA measurements apply to station points.</li>
+              <li>Daymet uses station observations as inputs, which limits the independence of this cross-check.</li>
+              <li>All results describe outdoor weather exposure and cannot establish conditions under ginseng shade structures.</li>
+            </ul>
+          </section>
+        </section>
+
+        <section class="page page-poster" id="page-poster" data-page="poster" hidden>
+          <div class="poster-header">
+            <div>
+              <p class="eyebrow">CS 598 · Digital Agriculture</p>
+              <h1>Project Poster</h1>
+            </div>
+            <div class="poster-actions">
+              <a class="button" href="${posterPdfUrl}" target="_blank" rel="noopener noreferrer">Open full PDF</a>
+              <a class="button button-secondary" href="${posterPdfUrl}" download="Ginseng_King_Poster.pdf">Download PDF</a>
+              <a class="button button-secondary" href="${posterPptxUrl}" download="Ginseng_King_Poster.pptx">Download PPTX</a>
+            </div>
+          </div>
+
+          <div class="poster-stage">
+            <a
+              class="poster-link"
+              href="${posterPdfUrl}"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open full-resolution PDF poster in a new tab"
+            >
+              <img
+                class="poster-image"
+                src="${posterPngUrl}"
+                alt="Historical Growing-Season Weather Exposure in Wisconsin's American Ginseng Region — project poster"
+                width="2880"
+                height="1620"
+              />
+            </a>
+          </div>
+        </section>
+
         <section class="page" id="page-methods" data-page="methods" hidden>
           <div class="page-heading">
             <div><p class="eyebrow">Data quality, methods & limitations</p><h1>Data Quality, Methods & Limitations</h1></div>
@@ -776,11 +969,11 @@ function buildLayout() {
 
           <section class="content-section">
             <div class="section-heading">
-              <div><p class="eyebrow">Provenance</p><h2>Canonical cleaned files</h2></div>
+              <div><p class="eyebrow">Provenance</p><h2>Canonical cleaned & comparison files</h2></div>
               <p>Build-time copies retain the source bytes and SHA-256 checksums.</p>
             </div>
             <div class="file-grid">
-              ${manifest.files
+              ${[...manifest.files, ...(manifest.comparison?.files ?? [])]
                 .map(
                   (file) => `<article class="file-card"><span>${file.name.endsWith('.csv') ? 'CSV' : 'JSON'}</span>
                     <h3>${file.name}</h3><p>${file.rows ? `${file.rows.toLocaleString()} data rows` : 'Thresholds, stations, and checksums'}</p>
@@ -791,10 +984,10 @@ function buildLayout() {
           </section>
 
           <section class="coming-next">
-            <div><span class="status-pill">Now included</span><h2>NOAA vs Daymet</h2>
-              <p>The Daymet panel now includes gridded sampling-point results and a reference-coordinate
-                comparison against NOAA station summaries for matching weather indicators.</p></div>
-            <span class="coming-mark" aria-hidden="true">D</span>
+            <div><span class="status-pill">Now included</span><h2>Results & Project Poster</h2>
+              <p>The dashboard now includes paired NOAA–Daymet temperature and wet-day comparison results
+                under <strong>Results</strong> as well as the presentation poster under <strong>Poster</strong>.</p></div>
+            <span class="coming-mark" aria-hidden="true">R</span>
           </section>
         </section>
 
@@ -880,6 +1073,11 @@ function initializeState() {
     quality: {
       variable: 'prcp',
       period: 'Apr-Oct',
+    },
+    results: {
+      station: 'all',
+      startYear: 2004,
+      endYear: 2025,
     },
   };
 }
@@ -2262,6 +2460,685 @@ function exportDaymetCsv() {
   );
 }
 
+function comparisonStationOrder() {
+  return datasets.comparison.wetDayAgreement.map((row) => ({
+    id: row.station_id,
+    name: stationName(row.station_id),
+  }));
+}
+
+function renderResults() {
+  const { temperatureAgreement, wetDayAgreement, seasonalWetDays } = datasets.comparison;
+  const stationOrder = comparisonStationOrder();
+  const years = Array.from(
+    { length: state.results.endYear - state.results.startYear + 1 },
+    (_, index) => state.results.startYear + index,
+  );
+  const selectedStations =
+    state.results.station === 'all'
+      ? stationOrder
+      : stationOrder.filter((station) => station.id === state.results.station);
+
+  activeComparisonRows = seasonalWetDays.filter(
+    (row) =>
+      row.year >= state.results.startYear &&
+      row.year <= state.results.endYear &&
+      (state.results.station === 'all' || row.station_id === state.results.station),
+  );
+
+  renderResultsCards(temperatureAgreement, wetDayAgreement, seasonalWetDays);
+  renderResultsTempMaeChart(stationOrder, temperatureAgreement);
+  renderResultsTempBiasChart(stationOrder, temperatureAgreement);
+  renderResultsShiftCallout(temperatureAgreement);
+  renderResultsWetSummaryChart(stationOrder, seasonalWetDays);
+  renderResultsWetHeatmapChart(selectedStations, years);
+  renderResultsWetTrendChart(selectedStations, years);
+  renderResultsTables(stationOrder, temperatureAgreement, wetDayAgreement);
+}
+
+function renderResultsCards(temperatureAgreement, wetDayAgreement, seasonalWetDays) {
+  const totalKeys = seasonalWetDays.reduce((total, row) => total + row.expected_days, 0);
+  const tmaxRows = temperatureAgreement.filter((row) => row.variable === 'tmax_c');
+  const tminRows = temperatureAgreement.filter((row) => row.variable === 'tmin_c');
+  const tmaxMaes = tmaxRows.map((row) => row.mae_c);
+  const tminMaes = tminRows.map((row) => row.mae_c);
+  const tminBiases = tminRows.map((row) => row.mean_bias_daymet_minus_noaa_c);
+  const wetDiffs = wetDayAgreement.map((row) => row.mean_wet_day_difference_daymet_minus_noaa);
+
+  const cards = [
+    {
+      label: 'Paired station-dates',
+      value: totalKeys.toLocaleString(),
+      detail: '5 stations × 22 Apr–Oct growing seasons (2004–2025)',
+    },
+    {
+      label: 'Same-date Tmax MAE',
+      value: `${Math.min(...tmaxMaes).toFixed(2)}–${Math.max(...tmaxMaes).toFixed(2)}°C`,
+      detail: '0.41–0.51°C at airports · 3.02–3.14°C at 3 non-airport stations',
+    },
+    {
+      label: 'Same-date Tmin MAE',
+      value: `${Math.min(...tminMaes).toFixed(2)}–${Math.max(...tminMaes).toFixed(2)}°C`,
+      detail: `Mean bias ${formatSigned(Math.min(...tminBiases))} to ${formatSigned(Math.max(...tminBiases))}°C`,
+    },
+    {
+      label: 'Extra Daymet wet days',
+      value: `+${Math.min(...wetDiffs).toFixed(2)}–${Math.max(...wetDiffs).toFixed(2)}`,
+      detail: 'Mean seasonal Daymet − NOAA difference (days, PRCP ≥ 1 mm)',
+    },
+  ];
+
+  document.querySelector('#results-metric-cards').innerHTML = cards
+    .map(
+      (card) => `<article class="metric-card"><span>${card.label}</span><strong>${card.value}</strong><small>${card.detail}</small></article>`,
+    )
+    .join('');
+}
+
+function renderResultsTempMaeChart(stationOrder, temperatureAgreement) {
+  const lookup = new Map(temperatureAgreement.map((row) => [`${row.station_id}:${row.variable}`, row]));
+
+  renderChart('results-temp-mae-chart', {
+    ...baseChartOption({
+      title: 'Daily temperature MAE by station',
+      subtitle: 'Same-date mean absolute error |Daymet − NOAA| (°C), Apr–Oct 2004–2025',
+      filename: 'ginseng-king-results-temp-mae',
+      grid: { left: 148, right: 44, top: 96, bottom: 52 },
+    }),
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (items) => {
+        const index = items[0]?.dataIndex;
+        const station = stationOrder[index];
+        if (!station) return '';
+        const tmax = lookup.get(`${station.id}:tmax_c`);
+        const tmin = lookup.get(`${station.id}:tmin_c`);
+        return (
+          `<strong>${escapeHtml(station.name)}</strong><br>` +
+          `Tmax MAE: ${tmax.mae_c.toFixed(2)}°C (bias ${formatSigned(tmax.mean_bias_daymet_minus_noaa_c)}°C · ${tmax.paired_days.toLocaleString()} days)<br>` +
+          `Tmin MAE: ${tmin.mae_c.toFixed(2)}°C (bias ${formatSigned(tmin.mean_bias_daymet_minus_noaa_c)}°C · ${tmin.paired_days.toLocaleString()} days)`
+        );
+      },
+    },
+    legend: { top: 64, left: 12, data: ['Tmax MAE', 'Tmin MAE'] },
+    xAxis: {
+      type: 'value',
+      name: 'MAE (°C)',
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: CHART_MUTED, fontSize: 11 },
+      min: 0,
+      max: 4,
+      interval: 1,
+      axisLabel: { color: CHART_MUTED, formatter: '{value}°' },
+      splitLine: { lineStyle: { color: CHART_GRID } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: stationOrder.map((station) => station.name),
+      axisLabel: { color: CHART_MUTED, width: 132, overflow: 'truncate' },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        name: 'Tmax MAE',
+        type: 'bar',
+        data: stationOrder.map((station) => Number(lookup.get(`${station.id}:tmax_c`).mae_c.toFixed(2))),
+        itemStyle: { color: '#d95f59', borderRadius: [0, 4, 4, 0] },
+        barMaxWidth: 16,
+        label: { show: true, position: 'right', formatter: ({ value }) => `${value.toFixed(2)}°`, fontSize: 10, color: CHART_MUTED },
+      },
+      {
+        name: 'Tmin MAE',
+        type: 'bar',
+        data: stationOrder.map((station) => Number(lookup.get(`${station.id}:tmin_c`).mae_c.toFixed(2))),
+        itemStyle: { color: '#3977a8', borderRadius: [0, 4, 4, 0] },
+        barMaxWidth: 16,
+        label: { show: true, position: 'right', formatter: ({ value }) => `${value.toFixed(2)}°`, fontSize: 10, color: CHART_MUTED },
+      },
+    ],
+  });
+
+  document.querySelector('#results-temp-mae-finding').innerHTML =
+    '<strong>Sharp split in same-date Tmax MAE:</strong> the two airport stations stay within 0.41–0.51°C, ' +
+    'while Marshfield Exp Farm, Merrill, and Stevens Point exceed 3.0°C—even though Tmin MAE stays 0.82–1.14°C everywhere.';
+}
+
+function renderResultsTempBiasChart(stationOrder, temperatureAgreement) {
+  const lookup = new Map(temperatureAgreement.map((row) => [`${row.station_id}:${row.variable}`, row]));
+
+  renderChart('results-temp-bias-chart', {
+    ...baseChartOption({
+      title: 'Daily temperature mean bias (Daymet − NOAA)',
+      subtitle: 'Positive = Daymet warmer on average · negative = Daymet cooler (°C)',
+      filename: 'ginseng-king-results-temp-bias',
+      grid: { left: 148, right: 44, top: 96, bottom: 52 },
+    }),
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (items) => {
+        const index = items[0]?.dataIndex;
+        const station = stationOrder[index];
+        if (!station) return '';
+        const tmax = lookup.get(`${station.id}:tmax_c`);
+        const tmin = lookup.get(`${station.id}:tmin_c`);
+        return (
+          `<strong>${escapeHtml(station.name)}</strong><br>` +
+          `Tmax bias: ${formatSigned(tmax.mean_bias_daymet_minus_noaa_c, 3)}°C<br>` +
+          `Tmin bias: ${formatSigned(tmin.mean_bias_daymet_minus_noaa_c, 3)}°C`
+        );
+      },
+    },
+    legend: { top: 64, left: 12, data: ['Tmax bias', 'Tmin bias'] },
+    xAxis: {
+      type: 'value',
+      name: 'Mean bias (°C)',
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: CHART_MUTED, fontSize: 11 },
+      min: -0.9,
+      max: 0.9,
+      interval: 0.3,
+      axisLabel: { color: CHART_MUTED, formatter: (val) => `${val > 0 ? '+' : ''}${Number(val.toFixed(1))}°` },
+      splitLine: { lineStyle: { color: CHART_GRID } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: stationOrder.map((station) => station.name),
+      axisLabel: { color: CHART_MUTED, width: 132, overflow: 'truncate' },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        name: 'Tmax bias',
+        type: 'bar',
+        itemStyle: { color: '#d47b45' },
+        data: stationOrder.map((station) => {
+          const val = Number(lookup.get(`${station.id}:tmax_c`).mean_bias_daymet_minus_noaa_c.toFixed(2));
+          return {
+            value: val,
+            itemStyle: { color: '#d47b45', borderRadius: val >= 0 ? [0, 4, 4, 0] : [4, 0, 0, 4] },
+            label: { show: true, position: val >= 0 ? 'right' : 'left', formatter: () => `${formatSigned(val)}°`, fontSize: 10, color: CHART_MUTED },
+          };
+        }),
+        barMaxWidth: 16,
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { color: '#506a62', width: 1.5 },
+          data: [{ xAxis: 0 }],
+          label: { show: false },
+        },
+      },
+      {
+        name: 'Tmin bias',
+        type: 'bar',
+        itemStyle: { color: '#4f74a6' },
+        data: stationOrder.map((station) => {
+          const val = Number(lookup.get(`${station.id}:tmin_c`).mean_bias_daymet_minus_noaa_c.toFixed(2));
+          return {
+            value: val,
+            itemStyle: { color: '#4f74a6', borderRadius: val >= 0 ? [0, 4, 4, 0] : [4, 0, 0, 4] },
+            label: { show: true, position: val >= 0 ? 'right' : 'left', formatter: () => `${formatSigned(val)}°`, fontSize: 10, color: CHART_MUTED },
+          };
+        }),
+        barMaxWidth: 16,
+      },
+    ],
+  });
+
+  document.querySelector('#results-temp-bias-finding').innerHTML =
+    '<strong>Small mean biases coexist with large daily Tmax MAE:</strong> seasonal averages cancel opposing ' +
+    'day-to-day differences, keeping mean bias within −0.74°C to +0.43°C across all five stations.';
+}
+
+function renderResultsShiftCallout(temperatureAgreement) {
+  const tmaxLookup = new Map(
+    temperatureAgreement.filter((row) => row.variable === 'tmax_c').map((row) => [row.station_id, row]),
+  );
+
+  document.querySelector('#results-shift-grid').innerHTML = Object.entries(EXPLORATORY_TMAX_SHIFT_MAE)
+    .map(([stationId, shiftedMae]) => {
+      const sameDate = tmaxLookup.get(stationId);
+      return `<div class="shift-item">
+        <span>${escapeHtml(stationName(stationId))}</span>
+        <div class="shift-values">
+          <strong class="shift-before">${sameDate.mae_c.toFixed(2)}°C</strong>
+          <span class="shift-arrow" aria-hidden="true">→</span>
+          <strong class="shift-after">${shiftedMae.toFixed(2)}°C</strong>
+        </div>
+        <small>Same-date MAE → D−1 Daymet MAE</small>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderResultsWetSummaryChart(stationOrder, seasonalWetDays) {
+  const windowed = seasonalWetDays.filter(
+    (row) => row.year >= state.results.startYear && row.year <= state.results.endYear,
+  );
+  const summary = stationOrder.map((station) => {
+    const rows = windowed.filter((row) => row.station_id === station.id);
+    const noaaMean = mean(rows.map((row) => row.noaa_wet_days));
+    const daymetMean = mean(rows.map((row) => row.daymet_wet_days));
+    const diffMean = mean(rows.map((row) => row.wet_day_difference_daymet_minus_noaa));
+    const pairedMean = mean(rows.map((row) => row.paired_days));
+    return { station, noaaMean, daymetMean, diffMean, pairedMean };
+  });
+
+  renderChart('results-wet-summary-chart', {
+    ...baseChartOption({
+      title: 'Mean seasonal wet days: NOAA vs Daymet',
+      subtitle: `April–October, ${state.results.startYear}–${state.results.endYear} · shared usable precipitation dates (≥ 1 mm)`,
+      filename: `ginseng-king-results-wet-summary-${state.results.startYear}-${state.results.endYear}`,
+      grid: { left: 148, right: 48, top: 96, bottom: 52 },
+    }),
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (items) => {
+        const entry = summary[items[0]?.dataIndex];
+        if (!entry) return '';
+        return (
+          `<strong>${escapeHtml(entry.station.name)}</strong><br>` +
+          `NOAA mean: ${entry.noaaMean.toFixed(2)} days/season<br>` +
+          `Daymet mean: ${entry.daymetMean.toFixed(2)} days/season<br>` +
+          `Mean difference (Daymet − NOAA): ${formatSigned(entry.diffMean)} days<br>` +
+          `Mean paired days: ${entry.pairedMean.toFixed(1)} / 214`
+        );
+      },
+    },
+    legend: { top: 64, left: 12, data: ['NOAA wet days', 'Daymet wet days'] },
+    xAxis: {
+      type: 'value',
+      name: 'Mean wet days / season',
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: CHART_MUTED, fontSize: 11 },
+      min: 0,
+      axisLabel: { color: CHART_MUTED },
+      splitLine: { lineStyle: { color: CHART_GRID } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: summary.map((entry) => entry.station.name),
+      axisLabel: { color: CHART_MUTED, width: 132, overflow: 'truncate' },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        name: 'NOAA wet days',
+        type: 'bar',
+        itemStyle: { color: '#3977a8' },
+        data: summary.map((entry) => ({
+          value: Number(entry.noaaMean.toFixed(2)),
+          itemStyle: {
+            color: '#3977a8',
+            opacity: state.results.station === 'all' || state.results.station === entry.station.id ? 1 : 0.3,
+            borderRadius: [0, 4, 4, 0],
+          },
+        })),
+        barMaxWidth: 16,
+      },
+      {
+        name: 'Daymet wet days',
+        type: 'bar',
+        itemStyle: { color: '#148a85' },
+        data: summary.map((entry) => ({
+          value: Number(entry.daymetMean.toFixed(2)),
+          itemStyle: {
+            color: '#148a85',
+            opacity: state.results.station === 'all' || state.results.station === entry.station.id ? 1 : 0.3,
+            borderRadius: [0, 4, 4, 0],
+          },
+        })),
+        barMaxWidth: 16,
+        label: {
+          show: true,
+          position: 'right',
+          formatter: ({ dataIndex }) => `${formatSigned(summary[dataIndex].diffMean, 1)}`,
+          fontSize: 10,
+          fontWeight: 650,
+          color: '#203630',
+        },
+      },
+    ],
+  });
+
+  const largest = summary.reduce((best, entry) => (entry.diffMean > best.diffMean ? entry : best), summary[0]);
+  document.querySelector('#results-wet-summary-finding').innerHTML =
+    `<strong>Daymet counted more wet days at every station:</strong> ${escapeHtml(largest.station.name)} showed ` +
+    `the largest gap (${largest.daymetMean.toFixed(2)} Daymet vs ${largest.noaaMean.toFixed(2)} NOAA; ` +
+    `${formatSigned(largest.diffMean)} days/season in ${state.results.startYear}–${state.results.endYear}).`;
+}
+
+function renderResultsWetHeatmapChart(selectedStations, years) {
+  const heatmapData = [];
+  const diffValues = [];
+  selectedStations.forEach((station, stationIndex) => {
+    years.forEach((year, yearIndex) => {
+      const row = activeComparisonRows.find(
+        (entry) => entry.station_id === station.id && entry.year === year,
+      );
+      if (!row) return;
+      heatmapData.push([
+        yearIndex,
+        stationIndex,
+        row.wet_day_difference_daymet_minus_noaa,
+        row.noaa_wet_days,
+        row.daymet_wet_days,
+        row.paired_days,
+        row.expected_days,
+      ]);
+      diffValues.push(row.wet_day_difference_daymet_minus_noaa);
+    });
+  });
+
+  renderChart('results-wet-heatmap-chart', {
+    ...baseChartOption({
+      title: 'Seasonal wet-day gap (Daymet − NOAA)',
+      subtitle: 'Station × year difference in paired wet-day counts (days)',
+      filename: `ginseng-king-results-wet-heatmap-${state.results.startYear}-${state.results.endYear}`,
+      grid: { left: 146, right: 78, top: 84, bottom: 56 },
+    }),
+    tooltip: {
+      position: 'top',
+      formatter: ({ value }) => {
+        const station = selectedStations[value[1]];
+        const year = years[value[0]];
+        return (
+          `<strong>${escapeHtml(station.name)} · ${year}</strong><br>` +
+          `Difference (Daymet − NOAA): <strong>${formatSigned(value[2], 0)} days</strong><br>` +
+          `Daymet: ${value[4]} wet days · NOAA: ${value[3]} wet days<br>` +
+          `Paired coverage: ${value[5]} / ${value[6]} days`
+        );
+      },
+    },
+    xAxis: {
+      type: 'category',
+      data: years,
+      axisLabel: { color: CHART_MUTED, interval: years.length > 14 ? 3 : years.length > 8 ? 1 : 0, hideOverlap: true },
+      splitArea: { show: true },
+      axisLine: { lineStyle: { color: CHART_GRID } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: selectedStations.map((station) => station.name),
+      axisLabel: { color: CHART_MUTED, width: 132, overflow: 'truncate' },
+      splitArea: { show: true },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    visualMap: {
+      min: Math.min(0, ...diffValues),
+      max: Math.max(1, ...diffValues),
+      dimension: 2,
+      calculable: true,
+      orient: 'vertical',
+      right: 4,
+      top: 90,
+      inRange: { color: ['#e8f0ed', '#f4e6be', '#e0a563', '#b84c45'] },
+      textStyle: { color: CHART_MUTED },
+    },
+    series: [
+      {
+        name: 'Wet-day difference',
+        type: 'heatmap',
+        data: heatmapData,
+        label: {
+          show: years.length <= 12 || selectedStations.length === 1,
+          formatter: ({ value }) => (value[2] > 0 ? `+${value[2]}` : `${value[2]}`),
+          color: '#173f35',
+          fontSize: 10,
+        },
+        itemStyle: { borderColor: '#ffffff', borderWidth: 2 },
+        emphasis: { itemStyle: { shadowBlur: 8, shadowColor: 'rgba(23,63,53,.28)' } },
+      },
+    ],
+  });
+
+  const maxRow = activeComparisonRows.reduce(
+    (best, row) =>
+      row.wet_day_difference_daymet_minus_noaa > best.wet_day_difference_daymet_minus_noaa ? row : best,
+    activeComparisonRows[0],
+  );
+  const minPaired = activeComparisonRows.reduce(
+    (best, row) => (row.paired_days < best.paired_days ? row : best),
+    activeComparisonRows[0],
+  );
+  document.querySelector('#results-wet-heatmap-finding').innerHTML = maxRow
+    ? `<strong>Largest seasonal gap in view:</strong> ${formatSigned(maxRow.wet_day_difference_daymet_minus_noaa, 0)} days ` +
+      `at ${escapeHtml(stationName(maxRow.station_id))} (${maxRow.year}, ${maxRow.paired_days}/${maxRow.expected_days} paired days). ` +
+      `Lowest paired coverage: ${escapeHtml(stationName(minPaired.station_id))} ${minPaired.year} (${minPaired.paired_days}/${minPaired.expected_days} days).`
+    : '<strong>No seasonal rows in selection.</strong>';
+}
+
+function renderResultsWetTrendChart(selectedStations, years) {
+  if (selectedStations.length === 1) {
+    const station = selectedStations[0];
+    const byYear = new Map(activeComparisonRows.map((row) => [row.year, row]));
+    const noaaSeries = years.map((year) => byYear.get(year)?.noaa_wet_days ?? null);
+    const daymetSeries = years.map((year) => byYear.get(year)?.daymet_wet_days ?? null);
+    const diffSeries = years.map((year) => byYear.get(year)?.wet_day_difference_daymet_minus_noaa ?? null);
+
+    renderChart('results-wet-trend-chart', {
+      ...baseChartOption({
+        title: `Seasonal wet days & gap · ${station.name}`,
+        subtitle: `NOAA vs Daymet paired wet-day counts and signed difference (${state.results.startYear}–${state.results.endYear})`,
+        filename: `ginseng-king-results-wet-trend-${station.id}`,
+        grid: { top: 100, bottom: 76 },
+      }),
+      tooltip: {
+        trigger: 'axis',
+        formatter: (items) => {
+          const year = years[items[0]?.dataIndex];
+          const row = byYear.get(year);
+          if (!row) return '';
+          return (
+            `<strong>${escapeHtml(station.name)} · ${year}</strong><br>` +
+            `Daymet wet days: ${row.daymet_wet_days}<br>` +
+            `NOAA wet days: ${row.noaa_wet_days}<br>` +
+            `Difference (Daymet − NOAA): ${formatSigned(row.wet_day_difference_daymet_minus_noaa, 0)} days<br>` +
+            `Paired days: ${row.paired_days} / ${row.expected_days}`
+          );
+        },
+      },
+      legend: { top: 64, left: 12, data: ['Daymet wet days', 'NOAA wet days', 'Difference (Daymet − NOAA)'] },
+      dataZoom: [
+        { type: 'inside', start: 0, end: 100 },
+        { type: 'slider', height: 18, bottom: 12, borderColor: 'transparent', backgroundColor: '#eef3ef' },
+      ],
+      xAxis: {
+        type: 'category',
+        data: years,
+        axisLabel: { color: CHART_MUTED },
+        axisLine: { lineStyle: { color: CHART_GRID } },
+      },
+      yAxis: {
+        type: 'value',
+        name: 'days',
+        ...VERTICAL_AXIS_NAME,
+        axisLabel: { color: CHART_MUTED },
+        splitLine: { lineStyle: { color: CHART_GRID } },
+      },
+      series: [
+        {
+          name: 'Difference (Daymet − NOAA)',
+          type: 'bar',
+          data: diffSeries,
+          barMaxWidth: 20,
+          itemStyle: { color: 'rgba(212, 123, 69, 0.35)', borderColor: '#d47b45', borderWidth: 1, borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: 'Daymet wet days',
+          type: 'line',
+          data: daymetSeries,
+          symbolSize: 6,
+          lineStyle: { width: 2.6, color: '#148a85' },
+          itemStyle: { color: '#148a85' },
+        },
+        {
+          name: 'NOAA wet days',
+          type: 'line',
+          data: noaaSeries,
+          symbolSize: 6,
+          lineStyle: { width: 2.6, color: '#3977a8' },
+          itemStyle: { color: '#3977a8' },
+        },
+      ],
+    });
+
+    const meanDiff = mean(activeComparisonRows.map((row) => row.wet_day_difference_daymet_minus_noaa));
+    const maxDiff = Math.max(...activeComparisonRows.map((row) => row.wet_day_difference_daymet_minus_noaa));
+    const minDiff = Math.min(...activeComparisonRows.map((row) => row.wet_day_difference_daymet_minus_noaa));
+    document.querySelector('#results-wet-trend-finding').innerHTML =
+      `<strong>${escapeHtml(station.name)} (${state.results.startYear}–${state.results.endYear}):</strong> ` +
+      `mean difference is ${formatSigned(meanDiff)} days/season (range ${formatSigned(minDiff, 0)} to ${formatSigned(maxDiff, 0)} days).`;
+    return;
+  }
+
+  renderChart('results-wet-trend-chart', {
+    ...baseChartOption({
+      title: 'Seasonal wet-day difference over time (Daymet − NOAA)',
+      subtitle: `April–October, ${state.results.startYear}–${state.results.endYear} · values above 0 indicate more Daymet wet days`,
+      filename: `ginseng-king-results-wet-trend-${state.results.startYear}-${state.results.endYear}`,
+      grid: { top: 100, bottom: 76 },
+    }),
+    tooltip: {
+      trigger: 'axis',
+      valueFormatter: (value) => `${formatSigned(value, 0)} days`,
+    },
+    legend: {
+      type: 'scroll',
+      top: 64,
+      left: 12,
+      right: 55,
+      data: selectedStations.map((station) => station.name),
+    },
+    dataZoom: [
+      { type: 'inside', start: 0, end: 100 },
+      { type: 'slider', height: 18, bottom: 12, borderColor: 'transparent', backgroundColor: '#eef3ef' },
+    ],
+    xAxis: {
+      type: 'category',
+      data: years,
+      boundaryGap: false,
+      name: 'year',
+      axisLabel: { color: CHART_MUTED },
+      axisLine: { lineStyle: { color: CHART_GRID } },
+    },
+    yAxis: {
+      type: 'value',
+      name: 'extra Daymet days',
+      ...VERTICAL_AXIS_NAME,
+      minInterval: 2,
+      axisLabel: { color: CHART_MUTED, formatter: (val) => `${val > 0 ? '+' : ''}${val}` },
+      splitLine: { lineStyle: { color: CHART_GRID } },
+    },
+    series: selectedStations.map((station, index) => ({
+      name: station.name,
+      type: 'line',
+      data: years.map((year) => {
+        const row = activeComparisonRows.find(
+          (entry) => entry.station_id === station.id && entry.year === year,
+        );
+        return row ? row.wet_day_difference_daymet_minus_noaa : null;
+      }),
+      symbolSize: 6,
+      lineStyle: { width: 2.5, color: stationColor(station.id) },
+      itemStyle: { color: stationColor(station.id) },
+      emphasis: { focus: 'series', lineStyle: { width: 4 } },
+      ...(index === 0
+        ? {
+            markLine: {
+              silent: true,
+              symbol: 'none',
+              lineStyle: { color: '#506a62', type: 'dashed' },
+              label: { position: 'insideEndTop', formatter: 'Equal (0)', color: CHART_MUTED },
+              data: [{ yAxis: 0 }],
+            },
+          }
+        : {}),
+    })),
+  });
+
+  const positiveSeasons = activeComparisonRows.filter(
+    (row) => row.wet_day_difference_daymet_minus_noaa > 0,
+  ).length;
+  document.querySelector('#results-wet-trend-finding').innerHTML =
+    `<strong>Persistent positive offset:</strong> Daymet counted more wet days than NOAA in ` +
+    `${positiveSeasons} of ${activeComparisonRows.length} station-seasons in view; select a single station above to compare paired NOAA and Daymet counts directly.`;
+}
+
+function renderResultsTables(stationOrder, temperatureAgreement, wetDayAgreement) {
+  const tempLookup = new Map(temperatureAgreement.map((row) => [`${row.station_id}:${row.variable}`, row]));
+  const wetLookup = new Map(wetDayAgreement.map((row) => [row.station_id, row]));
+
+  document.querySelector('#results-station-summary-body').innerHTML = stationOrder
+    .map((station) => {
+      const tmax = tempLookup.get(`${station.id}:tmax_c`);
+      const tmin = tempLookup.get(`${station.id}:tmin_c`);
+      const wet = wetLookup.get(station.id);
+      return `<tr>
+        <td><strong>${escapeHtml(station.name)}</strong><span class="cell-sub">${station.id}</span></td>
+        <td>${formatSigned(tmax.mean_bias_daymet_minus_noaa_c)} / <strong>${tmax.mae_c.toFixed(2)}</strong><span class="cell-sub">${tmax.paired_days.toLocaleString()} paired days</span></td>
+        <td>${formatSigned(tmin.mean_bias_daymet_minus_noaa_c)} / <strong>${tmin.mae_c.toFixed(2)}</strong><span class="cell-sub">${tmin.paired_days.toLocaleString()} paired days</span></td>
+        <td>${wet.mean_noaa_wet_days_per_season.toFixed(2)}</td>
+        <td>${wet.mean_daymet_wet_days_per_season.toFixed(2)}</td>
+        <td><span class="diff-badge">${formatSigned(wet.mean_wet_day_difference_daymet_minus_noaa)} days</span></td>
+        <td>${wet.mean_absolute_seasonal_difference_days.toFixed(2)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const minPaired = Math.min(...activeComparisonRows.map((row) => row.paired_days));
+  const maxPaired = Math.max(...activeComparisonRows.map((row) => row.paired_days));
+  document.querySelector('#results-seasonal-note').textContent =
+    `${activeComparisonRows.length} station-seasons · ${state.results.startYear}–${state.results.endYear} · paired coverage ${minPaired}–${maxPaired} days/season.`;
+
+  document.querySelector('#results-seasonal-body').innerHTML = activeComparisonRows
+    .map((row) => {
+      const diff = row.wet_day_difference_daymet_minus_noaa;
+      const diffClass = diff >= 15 ? 'diff-badge diff-high' : diff <= 0 ? 'diff-badge diff-neutral' : 'diff-badge';
+      return `<tr>
+        <td><strong>${escapeHtml(stationName(row.station_id))}</strong><span class="cell-sub">${row.station_id}</span></td>
+        <td>${row.year}</td>
+        <td>${row.paired_days} / ${row.expected_days}</td>
+        <td>${row.noaa_wet_days}</td>
+        <td>${row.daymet_wet_days}</td>
+        <td><span class="${diffClass}">${formatSigned(diff, 0)} days</span></td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function exportResultsCsv() {
+  if (!activeComparisonRows.length) return;
+  const csv = rowsToCsv(activeComparisonRows, [
+    { label: 'station_id', value: (row) => row.station_id },
+    { label: 'station_name', value: (row) => stationName(row.station_id) },
+    { label: 'year', value: (row) => row.year },
+    { label: 'expected_days', value: (row) => row.expected_days },
+    { label: 'paired_days', value: (row) => row.paired_days },
+    { label: 'noaa_wet_days', value: (row) => row.noaa_wet_days },
+    { label: 'daymet_wet_days', value: (row) => row.daymet_wet_days },
+    { label: 'wet_day_difference_daymet_minus_noaa', value: (row) => row.wet_day_difference_daymet_minus_noaa },
+  ]);
+  downloadText(
+    `ginseng-king-noaa-daymet-seasonal-wet-days-${state.results.station}-${state.results.startYear}-${state.results.endYear}.csv`,
+    csv,
+  );
+}
+
 function bindEvents() {
   window.addEventListener('hashchange', showRoute);
 
@@ -2439,6 +3316,39 @@ function bindEvents() {
     state.quality.period = event.target.value;
     renderQuality();
   });
+
+  document.querySelector('#results-station').addEventListener('change', (event) => {
+    state.results.station = event.target.value;
+    renderResults();
+  });
+  document.querySelector('#results-start-year').addEventListener('change', (event) => {
+    state.results.startYear = Number(event.target.value);
+    if (state.results.startYear > state.results.endYear) {
+      state.results.endYear = state.results.startYear;
+      document.querySelector('#results-end-year').value = String(state.results.endYear);
+    }
+    renderResults();
+  });
+  document.querySelector('#results-end-year').addEventListener('change', (event) => {
+    state.results.endYear = Number(event.target.value);
+    if (state.results.endYear < state.results.startYear) {
+      state.results.startYear = state.results.endYear;
+      document.querySelector('#results-start-year').value = String(state.results.startYear);
+    }
+    renderResults();
+  });
+  document.querySelector('#results-reset').addEventListener('click', () => {
+    state.results = {
+      station: 'all',
+      startYear: 2004,
+      endYear: 2025,
+    };
+    document.querySelector('#results-station').value = 'all';
+    document.querySelector('#results-start-year').value = '2004';
+    document.querySelector('#results-end-year').value = '2025';
+    renderResults();
+  });
+  document.querySelector('#export-results-csv').addEventListener('click', exportResultsCsv);
 }
 
 function showRoute() {
@@ -2460,6 +3370,7 @@ function showRoute() {
   if (route === 'explore') renderExplore();
   if (route === 'daymet') renderDaymet();
   if (route === 'daily') renderDaily();
+  if (route === 'results') renderResults();
   if (route === 'methods') renderQuality();
   document.title = `${ROUTES[route].label} · Ginseng King`;
   window.scrollTo({ top: 0, behavior: 'instant' });
